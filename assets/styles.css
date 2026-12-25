@@ -1,0 +1,332 @@
+/* ==========================================================================
+   CloudVault — Clean Developer Console Stylesheet
+   Inspired by Stripe, Cloudflare R2, and Vercel Storage dashboards
+   ========================================================================== */
+
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap');
+
+html, body, [class*="css"] {
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    color: #0F172A;
+}
+
+code, pre, .cv-mono {
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace !important;
+}
+
+.stApp {
+    background-color: #F8FAFC !important;
+}
+
+/* Top header — subtle white translucent bar, hide Deploy chrome */
+header[data-testid="stHeader"] {
+    background: rgba(248, 250, 252, 0.88) !important;
+    backdrop-filter: blur(8px) !important;
+    border-bottom: 1px solid #E2E8F0 !important;
+    height: 3.1rem !important;
+}
+
+.stDeployButton,
+[data-testid="stAppDeployButton"] {
+    display: none !important;
+}
+
+/* Main workspace container */
+.block-container {
+    padding-top: 4.1rem !important;
+    padding-bottom: 3rem !important;
+    padding-left: 2.25rem !important;
+    padding-right: 2.25rem !important;
+    max-width: 1360px !important;
+}
+
+/* Hide default multipage nav so custom branded nav sits cleanly below logo */
+[data-testid="stSidebarNav"] {
+    display: none !important;
+}
+
+/* Sidebar */
+[data-testid="stSidebar"] {
+    background-color: #FFFFFF !important;
+    border-right: 1px solid #E2E8F0 !important;
+}
+
+[data-testid="stSidebar"] > div:first-child {
+    padding-top: 0.9rem !important;
+}
+
+/* Brand Header */
+.cv-brand-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 4px 6px 14px 6px;
+    border-bottom: 1px solid #F1F5F9;
+    margin-bottom: 10px;
+}
+
+.cv-brand-mark {
+    width: 32px;
+    height: 32px;
+    border-radius: 8px;
+    background: #0F172A;
+    color: #FFFFFF;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+}
+
+.cv-brand-name {
+    font-size: 0.98rem;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    color: #0F172A;
+    line-height: 1.15;
+}
+
+.cv-brand-sub {
+    font-size: 0.72rem;
+    color: #64748B;
+}
+
+.cv-nav-label {
+    font-size: 0.68rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: #94A3B8;
+    margin: 14px 0 4px 8px;
+}
+
+[data-testid="stSidebar"] a[data-testid="stPageLink-NavLink"] {
+    border-radius: 8px !important;
+    padding: 6px 10px !important;
+    margin-bottom: 1px !important;
+    font-size: 0.875rem !important;
+    font-weight: 500 !important;
+    color: #334155 !important;
+    transition: background-color 0.12s ease, color 0.12s ease !important;
+}
+
+[data-testid="stSidebar"] a[data-testid="stPageLink-NavLink"]:hover {
+    background-color: #F1F5F9 !important;
+    color: #0F172A !important;
+}
+
+/* Environment Status Bar — understated, clean, honest */
+.cv-env-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 8px 14px;
+    border-radius: 8px;
+    margin-bottom: 1.25rem;
+    font-size: 0.81rem;
+    border: 1px solid #E2E8F0;
+    background: #FFFFFF;
+    color: #334155;
+}
+
+.cv-env-dot {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    margin-right: 7px;
+    vertical-align: middle;
+}
+
+.cv-dot-local {
+    background-color: #D97706;
+}
+
+.cv-dot-aws {
+    background-color: #059669;
+}
+
+/* Page Header */
+.cv-header-row {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 1.25rem;
+    padding-bottom: 0.85rem;
+    border-bottom: 1px solid #E2E8F0;
+}
+
+.cv-page-title {
+    font-size: 1.55rem;
+    font-weight: 700;
+    letter-spacing: -0.025em;
+    color: #0F172A;
+    margin: 0 0 3px 0;
+}
+
+.cv-page-desc {
+    font-size: 0.88rem;
+    color: #64748B;
+    margin: 0;
+}
+
+/* Metric Cards — clean white surface, hairline border, tabular figures */
+.cv-metric-card {
+    background: #FFFFFF;
+    border: 1px solid #E2E8F0;
+    border-radius: 10px;
+    padding: 16px 18px;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+    height: 100%;
+}
+
+.cv-metric-label {
+    font-size: 0.76rem;
+    font-weight: 500;
+    color: #64748B;
+    margin-bottom: 6px;
+}
+
+.cv-metric-value {
+    font-size: 1.65rem;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    font-variant-numeric: tabular-nums;
+    color: #0F172A;
+    line-height: 1.2;
+    margin-bottom: 4px;
+}
+
+.cv-metric-sub {
+    font-size: 0.77rem;
+    color: #64748B;
+}
+
+/* Standard White Panel */
+.cv-panel {
+    background: #FFFFFF;
+    border: 1px solid #E2E8F0;
+    border-radius: 10px;
+    padding: 16px 18px;
+    margin-bottom: 14px;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+
+.cv-panel-title {
+    font-size: 0.92rem;
+    font-weight: 600;
+    color: #0F172A;
+    margin: 0 0 6px 0;
+}
+
+/* Status Pills */
+.cv-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 8px;
+    border-radius: 6px;
+    font-size: 0.70rem;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+}
+
+.cv-pill-green {
+    background: #ECFDF5;
+    color: #047857;
+    border: 1px solid #A7F3D0;
+}
+
+.cv-pill-amber {
+    background: #FFFBEB;
+    color: #B45309;
+    border: 1px solid #FDE68A;
+}
+
+.cv-pill-blue {
+    background: #EFF6FF;
+    color: #1D4ED8;
+    border: 1px solid #BFDBFE;
+}
+
+.cv-pill-red {
+    background: #FEF2F2;
+    color: #B91C1C;
+    border: 1px solid #FECACA;
+}
+
+.cv-pill-gray {
+    background: #F1F5F9;
+    color: #475569;
+    border: 1px solid #CBD5E1;
+}
+
+/* Activity Feed Rows */
+.cv-log-item {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 12px;
+    padding: 10px 12px;
+    background: #FFFFFF;
+    border: 1px solid #E2E8F0;
+    border-radius: 8px;
+    margin-bottom: 6px;
+}
+
+/* Buttons — crisp Vercel/Stripe style */
+.stButton > button {
+    border-radius: 8px !important;
+    font-weight: 500 !important;
+    font-size: 0.875rem !important;
+    border: 1px solid #CBD5E1 !important;
+    background-color: #FFFFFF !important;
+    color: #0F172A !important;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04) !important;
+    transition: background-color 0.12s ease, border-color 0.12s ease !important;
+}
+
+.stButton > button:hover {
+    background-color: #F8FAFC !important;
+    border-color: #94A3B8 !important;
+}
+
+.stButton > button[kind="primary"] {
+    background-color: #0F172A !important;
+    border-color: #0F172A !important;
+    color: #FFFFFF !important;
+}
+
+.stButton > button[kind="primary"]:hover {
+    background-color: #1E293B !important;
+    border-color: #1E293B !important;
+}
+
+.stDownloadButton > button {
+    border-radius: 8px !important;
+    font-weight: 500 !important;
+    font-size: 0.875rem !important;
+}
+
+/* Dataframes */
+[data-testid="stDataFrame"] {
+    border: 1px solid #E2E8F0 !important;
+    border-radius: 10px !important;
+    overflow: hidden !important;
+    background: #FFFFFF !important;
+}
+
+/* Clean section titles */
+h3 {
+    font-size: 1.05rem !important;
+    font-weight: 600 !important;
+    color: #0F172A !important;
+    letter-spacing: -0.015em !important;
+    margin-top: 0.6rem !important;
+}
+
+footer {
+    visibility: hidden;
+}

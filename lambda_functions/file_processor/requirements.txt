@@ -1,0 +1,5 @@
+# Dependencies for AWS Lambda deployment package / Lambda Layer
+# Note: boto3 is pre-installed in AWS Lambda Python 3.11 runtime.
+Pillow>=10.3.0
+pypdf>=4.2.0
+python-docx>=1.1.2

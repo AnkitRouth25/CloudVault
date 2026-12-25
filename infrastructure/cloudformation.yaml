@@ -1,0 +1,549 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >
+  CloudVault - Serverless Cloud-Based File Storage & Processing System.
+  Provisions a private encrypted S3 bucket, DynamoDB metadata/activity/share tables,
+  a Python 3.11 AWS Lambda processor triggered by S3 Event Notifications,
+  least-privilege IAM roles/policies, and an API Gateway REST API.
+
+Parameters:
+  ProjectName:
+    Type: String
+    Default: cloudvault
+    AllowedPattern: "^[a-z0-9-]+$"
+    Description: Lowercase prefix for all AWS resource names.
+
+  Environment:
+    Type: String
+    Default: dev
+    AllowedValues:
+      - dev
+      - staging
+      - prod
+    Description: Deployment stage name.
+
+  DynamoDBBillingMode:
+    Type: String
+    Default: PROVISIONED
+    AllowedValues:
+      - PROVISIONED
+      - PAY_PER_REQUEST
+    Description: >
+      PROVISIONED (5 RCU/5 WCU per table) stays within AWS Always Free Tier (25 RCU/25 WCU total).
+      PAY_PER_REQUEST scales automatically on demand (small per-request charge).
+
+  LambdaMemoryMB:
+    Type: Number
+    Default: 256
+    MinValue: 128
+    MaxValue: 1024
+    Description: Lambda memory allocation in MB (Free Tier includes 400,000 GB-seconds/month).
+
+  LogRetentionDays:
+    Type: Number
+    Default: 14
+    AllowedValues: [7, 14, 30, 60, 90]
+    Description: CloudWatch Logs retention period to stay within Free Tier limits.
+
+Conditions:
+  IsProvisionedDynamoDB: !Equals [!Ref DynamoDBBillingMode, "PROVISIONED"]
+
+Resources:
+  # ===========================================================================
+  # 1. Amazon DynamoDB Tables (Metadata, Activity Audit Logs, Share Links)
+  # ===========================================================================
+  FilesMetadataTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub "${ProjectName}-files-${Environment}"
+      BillingMode: !Ref DynamoDBBillingMode
+      ProvisionedThroughput: !If
+        - IsProvisionedDynamoDB
+        - ReadCapacityUnits: 5
+          WriteCapacityUnits: 5
+        - !Ref AWS::NoValue
+      AttributeDefinitions:
+        - AttributeName: file_id
+          AttributeType: S
+        - AttributeName: file_category
+          AttributeType: S
+        - AttributeName: upload_timestamp
+          AttributeType: S
+      KeySchema:
+        - AttributeName: file_id
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: CategoryUploadIndex
+          KeySchema:
+            - AttributeName: file_category
+              KeyType: HASH
+            - AttributeName: upload_timestamp
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+          ProvisionedThroughput: !If
+            - IsProvisionedDynamoDB
+            - ReadCapacityUnits: 5
+              WriteCapacityUnits: 5
+            - !Ref AWS::NoValue
+      SSESpecification:
+        SSEEnabled: true
+      Tags:
+        - Key: Project
+          Value: CloudVault
+        - Key: Environment
+          Value: !Ref Environment
+
+  ActivitiesTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub "${ProjectName}-activities-${Environment}"
+      BillingMode: !Ref DynamoDBBillingMode
+      ProvisionedThroughput: !If
+        - IsProvisionedDynamoDB
+        - ReadCapacityUnits: 5
+          WriteCapacityUnits: 5
+        - !Ref AWS::NoValue
+      AttributeDefinitions:
+        - AttributeName: activity_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: activity_id
+          KeyType: HASH
+      SSESpecification:
+        SSEEnabled: true
+
+  ShareLinksTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub "${ProjectName}-shares-${Environment}"
+      BillingMode: !Ref DynamoDBBillingMode
+      ProvisionedThroughput: !If
+        - IsProvisionedDynamoDB
+        - ReadCapacityUnits: 5
+          WriteCapacityUnits: 5
+        - !Ref AWS::NoValue
+      AttributeDefinitions:
+        - AttributeName: share_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: share_id
+          KeyType: HASH
+      TimeToLiveSpecification:
+        AttributeName: expires_at_epoch
+        Enabled: true
+      SSESpecification:
+        SSEEnabled: true
+
+  # ===========================================================================
+  # 2. Least-Privilege IAM Roles & Policies
+  # ===========================================================================
+  LambdaExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "${ProjectName}-lambda-role-${Environment}"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: CloudVaultLambdaLeastPrivilege
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: CloudWatchLogging
+                Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${ProjectName}-file-processor-${Environment}:*"
+              - Sid: ScopedS3ObjectAccess
+                Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:HeadObject
+                  - s3:DeleteObject
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:s3:::${ProjectName}-storage-${Environment}-${AWS::AccountId}-${AWS::Region}/*"
+              - Sid: ScopedDynamoDBAccess
+                Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:PutItem
+                  - dynamodb:UpdateItem
+                  - dynamodb:DeleteItem
+                  - dynamodb:Scan
+                  - dynamodb:Query
+                Resource:
+                  - !GetAtt FilesMetadataTable.Arn
+                  - !Sub "${FilesMetadataTable.Arn}/index/*"
+                  - !GetAtt ActivitiesTable.Arn
+                  - !GetAtt ShareLinksTable.Arn
+
+  StreamlitAppLeastPrivilegePolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: !Sub "${ProjectName}-app-client-policy-${Environment}"
+      Description: Least-privilege IAM policy to attach to the IAM User or Role running the Streamlit backend.
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: S3BucketListAccess
+            Effect: Allow
+            Action:
+              - s3:ListBucket
+              - s3:GetBucketLocation
+            Resource:
+              - !Sub "arn:${AWS::Partition}:s3:::${ProjectName}-storage-${Environment}-${AWS::AccountId}-${AWS::Region}"
+          - Sid: S3ObjectReadWriteDelete
+            Effect: Allow
+            Action:
+              - s3:PutObject
+              - s3:GetObject
+              - s3:DeleteObject
+              - s3:HeadObject
+            Resource:
+              - !Sub "arn:${AWS::Partition}:s3:::${ProjectName}-storage-${Environment}-${AWS::AccountId}-${AWS::Region}/*"
+          - Sid: DynamoDBTableAccess
+            Effect: Allow
+            Action:
+              - dynamodb:GetItem
+              - dynamodb:PutItem
+              - dynamodb:UpdateItem
+              - dynamodb:DeleteItem
+              - dynamodb:Scan
+              - dynamodb:Query
+              - dynamodb:DescribeTable
+            Resource:
+              - !GetAtt FilesMetadataTable.Arn
+              - !Sub "${FilesMetadataTable.Arn}/index/*"
+              - !GetAtt ActivitiesTable.Arn
+              - !GetAtt ShareLinksTable.Arn
+          - Sid: InvokeFileProcessorLambda
+            Effect: Allow
+            Action:
+              - lambda:InvokeFunction
+              - lambda:GetFunctionConfiguration
+            Resource:
+              - !GetAtt FileProcessorFunction.Arn
+
+  # ===========================================================================
+  # 3. AWS Lambda File Processor + CloudWatch Log Group
+  # ===========================================================================
+  FileProcessorLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${ProjectName}-file-processor-${Environment}"
+      RetentionInDays: !Ref LogRetentionDays
+
+  FileProcessorFunction:
+    Type: AWS::Lambda::Function
+    DependsOn: FileProcessorLogGroup
+    Properties:
+      FunctionName: !Sub "${ProjectName}-file-processor-${Environment}"
+      Runtime: python3.11
+      Handler: lambda_function.lambda_handler
+      Role: !GetAtt LambdaExecutionRole.Arn
+      MemorySize: !Ref LambdaMemoryMB
+      Timeout: 60
+      Environment:
+        Variables:
+          S3_BUCKET_NAME: !Sub "${ProjectName}-storage-${Environment}-${AWS::AccountId}-${AWS::Region}"
+          DYNAMODB_TABLE_NAME: !Ref FilesMetadataTable
+          DYNAMODB_ACTIVITIES_TABLE: !Ref ActivitiesTable
+          DEFAULT_PRESIGNED_EXPIRY_SECONDS: "3600"
+          LOG_LEVEL: INFO
+      Code:
+        ZipFile: |
+          import json
+          def lambda_handler(event, context):
+              """Bootstrap stub. Deploy full lambda_functions/file_processor/lambda_function.py via deploy.sh."""
+              return {
+                  "statusCode": 200,
+                  "headers": {"Content-Type": "application/json"},
+                  "body": json.dumps({"status": "bootstrap_ready", "message": "Upload full Lambda package via deploy.sh"})
+              }
+
+  S3InvokeLambdaPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref FileProcessorFunction
+      Action: lambda:InvokeFunction
+      Principal: s3.amazonaws.com
+      SourceAccount: !Ref AWS::AccountId
+      SourceArn: !Sub "arn:${AWS::Partition}:s3:::${ProjectName}-storage-${Environment}-${AWS::AccountId}-${AWS::Region}"
+
+  # ===========================================================================
+  # 4. Private Encrypted Amazon S3 Bucket + Event Notification
+  # ===========================================================================
+  StorageBucket:
+    Type: AWS::S3::Bucket
+    DependsOn: S3InvokeLambdaPermission
+    Properties:
+      BucketName: !Sub "${ProjectName}-storage-${Environment}-${AWS::AccountId}-${AWS::Region}"
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      LifecycleConfiguration:
+        Rules:
+          - Id: AbortIncompleteMultipartUploads
+            Status: Enabled
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 7
+      NotificationConfiguration:
+        LambdaConfigurations:
+          - Event: s3:ObjectCreated:*
+            Filter:
+              S3Key:
+                Rules:
+                  - Name: prefix
+                    Value: uploads/
+            Function: !GetAtt FileProcessorFunction.Arn
+      Tags:
+        - Key: Project
+          Value: CloudVault
+        - Key: Environment
+          Value: !Ref Environment
+
+  StorageBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref StorageBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: EnforceTLSOnly
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:*"
+            Resource:
+              - !GetAtt StorageBucket.Arn
+              - !Sub "${StorageBucket.Arn}/*"
+            Condition:
+              Bool:
+                aws:SecureTransport: "false"
+
+  # ===========================================================================
+  # 5. Amazon API Gateway REST API + API Key & Throttling
+  # ===========================================================================
+  CloudVaultApi:
+    Type: AWS::ApiGateway::RestApi
+    Properties:
+      Name: !Sub "${ProjectName}-api-${Environment}"
+      Description: CloudVault Serverless REST API Gateway
+      EndpointConfiguration:
+        Types:
+          - REGIONAL
+
+  HealthResource:
+    Type: AWS::ApiGateway::Resource
+    Properties:
+      RestApiId: !Ref CloudVaultApi
+      ParentId: !GetAtt CloudVaultApi.RootResourceId
+      PathPart: health
+
+  HealthGetMethod:
+    Type: AWS::ApiGateway::Method
+    Properties:
+      RestApiId: !Ref CloudVaultApi
+      ResourceId: !Ref HealthResource
+      HttpMethod: GET
+      AuthorizationType: NONE
+      ApiKeyRequired: false
+      Integration:
+        Type: AWS_PROXY
+        IntegrationHttpMethod: POST
+        Uri: !Sub "arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${FileProcessorFunction.Arn}/invocations"
+
+  FilesResource:
+    Type: AWS::ApiGateway::Resource
+    Properties:
+      RestApiId: !Ref CloudVaultApi
+      ParentId: !GetAtt CloudVaultApi.RootResourceId
+      PathPart: files
+
+  FilesGetMethod:
+    Type: AWS::ApiGateway::Method
+    Properties:
+      RestApiId: !Ref CloudVaultApi
+      ResourceId: !Ref FilesResource
+      HttpMethod: GET
+      AuthorizationType: NONE
+      ApiKeyRequired: true
+      Integration:
+        Type: AWS_PROXY
+        IntegrationHttpMethod: POST
+        Uri: !Sub "arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${FileProcessorFunction.Arn}/invocations"
+
+  FileIdResource:
+    Type: AWS::ApiGateway::Resource
+    Properties:
+      RestApiId: !Ref CloudVaultApi
+      ParentId: !Ref FilesResource
+      PathPart: "{file_id}"
+
+  FileIdGetMethod:
+    Type: AWS::ApiGateway::Method
+    Properties:
+      RestApiId: !Ref CloudVaultApi
+      ResourceId: !Ref FileIdResource
+      HttpMethod: GET
+      AuthorizationType: NONE
+      ApiKeyRequired: true
+      Integration:
+        Type: AWS_PROXY
+        IntegrationHttpMethod: POST
+        Uri: !Sub "arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${FileProcessorFunction.Arn}/invocations"
+
+  FileIdDeleteMethod:
+    Type: AWS::ApiGateway::Method
+    Properties:
+      RestApiId: !Ref CloudVaultApi
+      ResourceId: !Ref FileIdResource
+      HttpMethod: DELETE
+      AuthorizationType: NONE
+      ApiKeyRequired: true
+      Integration:
+        Type: AWS_PROXY
+        IntegrationHttpMethod: POST
+        Uri: !Sub "arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${FileProcessorFunction.Arn}/invocations"
+
+  FilePresignResource:
+    Type: AWS::ApiGateway::Resource
+    Properties:
+      RestApiId: !Ref CloudVaultApi
+      ParentId: !Ref FileIdResource
+      PathPart: presign
+
+  FilePresignPostMethod:
+    Type: AWS::ApiGateway::Method
+    Properties:
+      RestApiId: !Ref CloudVaultApi
+      ResourceId: !Ref FilePresignResource
+      HttpMethod: POST
+      AuthorizationType: NONE
+      ApiKeyRequired: true
+      Integration:
+        Type: AWS_PROXY
+        IntegrationHttpMethod: POST
+        Uri: !Sub "arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${FileProcessorFunction.Arn}/invocations"
+
+  FileProcessResource:
+    Type: AWS::ApiGateway::Resource
+    Properties:
+      RestApiId: !Ref CloudVaultApi
+      ParentId: !Ref FileIdResource
+      PathPart: process
+
+  FileProcessPostMethod:
+    Type: AWS::ApiGateway::Method
+    Properties:
+      RestApiId: !Ref CloudVaultApi
+      ResourceId: !Ref FileProcessResource
+      HttpMethod: POST
+      AuthorizationType: NONE
+      ApiKeyRequired: true
+      Integration:
+        Type: AWS_PROXY
+        IntegrationHttpMethod: POST
+        Uri: !Sub "arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${FileProcessorFunction.Arn}/invocations"
+
+  ApiGatewayInvokeLambdaPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref FileProcessorFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${CloudVaultApi}/*/*"
+
+  ApiDeployment:
+    Type: AWS::ApiGateway::Deployment
+    DependsOn:
+      - HealthGetMethod
+      - FilesGetMethod
+      - FileIdGetMethod
+      - FileIdDeleteMethod
+      - FilePresignPostMethod
+      - FileProcessPostMethod
+    Properties:
+      RestApiId: !Ref CloudVaultApi
+
+  ApiStage:
+    Type: AWS::ApiGateway::Stage
+    Properties:
+      RestApiId: !Ref CloudVaultApi
+      DeploymentId: !Ref ApiDeployment
+      StageName: !Ref Environment
+
+  CloudVaultApiKey:
+    Type: AWS::ApiGateway::ApiKey
+    DependsOn: ApiStage
+    Properties:
+      Name: !Sub "${ProjectName}-api-key-${Environment}"
+      Enabled: true
+      StageKeys:
+        - RestApiId: !Ref CloudVaultApi
+          StageName: !Ref Environment
+
+  CloudVaultUsagePlan:
+    Type: AWS::ApiGateway::UsagePlan
+    DependsOn: ApiStage
+    Properties:
+      UsagePlanName: !Sub "${ProjectName}-usage-plan-${Environment}"
+      ApiStages:
+        - ApiId: !Ref CloudVaultApi
+          Stage: !Ref Environment
+      Throttle:
+        BurstLimit: 20
+        RateLimit: 10
+      Quota:
+        Limit: 10000
+        Period: MONTH
+
+  CloudVaultUsagePlanKey:
+    Type: AWS::ApiGateway::UsagePlanKey
+    Properties:
+      KeyId: !Ref CloudVaultApiKey
+      KeyType: API_KEY
+      UsagePlanId: !Ref CloudVaultUsagePlan
+
+Outputs:
+  S3BucketName:
+    Description: Private encrypted S3 bucket for CloudVault files
+    Value: !Ref StorageBucket
+
+  DynamoDBFilesTableName:
+    Description: DynamoDB table storing file metadata
+    Value: !Ref FilesMetadataTable
+
+  DynamoDBActivitiesTableName:
+    Description: DynamoDB table storing file audit activities
+    Value: !Ref ActivitiesTable
+
+  DynamoDBSharesTableName:
+    Description: DynamoDB table storing temporary share records
+    Value: !Ref ShareLinksTable
+
+  LambdaFunctionName:
+    Description: AWS Lambda function name for automated file processing
+    Value: !Ref FileProcessorFunction
+
+  ApiGatewayUrl:
+    Description: Base Invoke URL for CloudVault REST API
+    Value: !Sub "https://${CloudVaultApi}.execute-api.${AWS::Region}.amazonaws.com/${Environment}"
+
+  StreamlitClientPolicyArn:
+    Description: Attach this least-privilege IAM policy to your application IAM user or role
+    Value: !Ref StreamlitAppLeastPrivilegePolicy
